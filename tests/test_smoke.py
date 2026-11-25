@@ -1,13 +1,19 @@
 import base64
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 if str(MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(MODULE_ROOT))
+
+# Ensure test imports never touch ./data in the repository tree
+_TEST_TMP = tempfile.TemporaryDirectory()
+os.environ.setdefault("DATA_DIR", _TEST_TMP.name)
 
 HAS_PYDANTIC = importlib.util.find_spec("pydantic") is not None
 HAS_FASTAPI = importlib.util.find_spec("fastapi") is not None
@@ -122,11 +128,14 @@ class TestAgentRoutes(unittest.TestCase):
             "/api/profiles",
             "/api/tts/test",
             "/api/chat/stream",
+            "/api/interrupt",
+            "/api/wake",
+            "/api/sleep",
             "/api/reminders",
             "/api/logs",
+            "/api/logs/stream",
             "/api/export/config",
             "/api/import/config",
-            "/ws/voice-ear",
         }
         self.assertTrue(expected.issubset(paths), f"Missing routes: {expected - paths}")
 
@@ -333,11 +342,12 @@ class TestObserverModeConfirmation(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(emitted[1][0])
 
     async def test_turn_engine_observer_tool_suppresses_duplicate_and_informs_llm(self) -> None:
-        from unittest.mock import patch
-        from app.adapters.base import StreamEvent
+        from unittest.mock import AsyncMock, patch
+        from app.adapters.chat.base import StreamEvent
         from app.config_store import ConfigStore
+        from app.memory import UserMemoryStore
         from app.schemas import ConfigUpdate
-        from app.turn_engine import stream_reply
+        from app.turn_engine import iterate_agent_turn
 
         class _FakeChatAdapter:
             def __init__(self) -> None:
@@ -358,13 +368,16 @@ class TestObserverModeConfirmation(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             store = ConfigStore(Path(tmp) / "agent_config.json")
-            store.update(ConfigUpdate(tts_provider="disabled"))
+            store.update(ConfigUpdate(tts_provider="disabled", enable_soundboard_tools=True))
+            mem_store = UserMemoryStore(Path(tmp) / "agent_memory.db")
             emitted = []
             fake_adapter = _FakeChatAdapter()
 
             with (
                 patch("app.turn_engine.config_store", store),
-                patch("app.turn_engine.registry.get_chat", return_value=fake_adapter),
+                patch("app.turn_engine.memory_store", mem_store),
+                patch("app.turn_engine.get_chat_adapter", return_value=fake_adapter),
+                patch("app.turn_engine.fetch_bot_manifest", new=AsyncMock(return_value=[])),
                 patch(
                     "app.turn_engine.event_notifier.emit_observer_change",
                     side_effect=lambda enabled, **kw: emitted.append((enabled, kw)),
@@ -373,13 +386,11 @@ class TestObserverModeConfirmation(unittest.IsolatedAsyncioTestCase):
                 # First call (OFF -> ON): emits transcript notice & reports changed=True
                 events1 = [
                     ev
-                    async for ev in stream_reply(
+                    async for ev in iterate_agent_turn(
                         user_id="101",
                         user_name="Casey",
                         prompt="turn on observer mode",
-                        save_memory=False,
                         allow_bot_relay=False,
-                        enable_soundboard=True,
                     )
                 ]
                 tc1 = [e for e in events1 if e.get("type") == "tool_call"]
@@ -392,13 +403,11 @@ class TestObserverModeConfirmation(unittest.IsolatedAsyncioTestCase):
                 # Second call (already ON -> ON): suppresses transcript notice & tells LLM already ON
                 events2 = [
                     ev
-                    async for ev in stream_reply(
+                    async for ev in iterate_agent_turn(
                         user_id="101",
                         user_name="Casey",
                         prompt="turn on observer mode",
-                        save_memory=False,
                         allow_bot_relay=False,
-                        enable_soundboard=True,
                     )
                 ]
                 tc2 = [e for e in events2 if e.get("type") == "tool_call"]
@@ -543,11 +552,14 @@ class TestMentionRecipientPriority(unittest.TestCase):
 class TestDiscordTextTurn(unittest.IsolatedAsyncioTestCase):
     async def test_discord_text_turn_executes_tools_without_tts_or_vc_interrupt(self) -> None:
         from unittest.mock import AsyncMock, patch
-        from app.adapters.base import StreamEvent
+        from app.adapters.chat.base import StreamEvent
         from app.config_store import ConfigStore
-        from app.reminders import ReminderScheduler, ReminderStore
+        from app.memory import UserMemoryStore
+        from app.reminders import NtpClock, ReminderScheduler, ReminderStore
         from app.schemas import ConfigUpdate
         from app.turn_engine import handle_bot_control_message
+
+        trigger_iso = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
 
         class _FakeTextAdapter:
             def __init__(self) -> None:
@@ -577,7 +589,7 @@ class TestDiscordTextTurn(unittest.IsolatedAsyncioTestCase):
                     yield StreamEvent(
                         type="tool_call",
                         tool_name="set_reminder",
-                        tool_args={"task": "Check patch notes", "when": "in 10 minutes"},
+                        tool_args={"task": "Check patch notes", "trigger_iso": trigger_iso},
                         tool_call_id="c_rem",
                     )
                 else:
@@ -587,12 +599,15 @@ class TestDiscordTextTurn(unittest.IsolatedAsyncioTestCase):
                     )
                 yield StreamEvent(type="done")
 
+        async def _noop_tts(_bytes, _ext, _vol):
+            return True, "ok"
+
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "agent_memory.db"
             store = ConfigStore(Path(tmp) / "agent_config.json")
             store.update(ConfigUpdate(tts_provider="openai", enable_soundboard_tools=True))
             rem_store = ReminderStore(db_path=db_path)
-            rem_sched = ReminderScheduler(rem_store)
+            rem_sched = ReminderScheduler(rem_store, NtpClock(), _noop_tts)
             fake_adapter = _FakeTextAdapter()
             interrupt_calls = []
 
@@ -612,16 +627,20 @@ class TestDiscordTextTurn(unittest.IsolatedAsyncioTestCase):
                 },
             )()
 
+            mem_store = UserMemoryStore(db_path)
+
             with (
                 patch("app.turn_engine.config_store", store),
+                patch("app.reminders.config_store", store),
+                patch("app.turn_engine.memory_store", mem_store),
                 patch("app.turn_engine.runtime_state", fake_runtime),
                 patch("app.turn_engine.reminder_store", rem_store),
-                patch("app.turn_engine.registry.get_chat", return_value=fake_adapter),
+                patch("app.turn_engine.get_chat_adapter", return_value=fake_adapter),
                 patch("app.turn_engine.fetch_bot_manifest", new=AsyncMock(return_value=[{"id": "snd_horn", "title": "Airhorn"}])),
                 patch("app.turn_engine.trigger_bot_sound", new=AsyncMock(return_value={"status_code": 200})) as mock_sfx,
                 patch("app.turn_engine.run_web_search", new=AsyncMock(return_value="1. GGG Forum: League launches Friday.")),
                 patch("app.turn_engine.event_notifier.emit_transcript") as mock_emit_transcript,
-                patch("app.turn_engine.registry.get_tts", side_effect=AssertionError("TTS must not run for text chat")),
+                patch("app.turn_engine.get_tts_adapter", side_effect=AssertionError("TTS must not run for text chat")),
             ):
                 resp = await handle_bot_control_message(
                     {
@@ -660,7 +679,7 @@ class TestDiscordTextTurn(unittest.IsolatedAsyncioTestCase):
 class TestUrgentVcAnnouncement(unittest.IsolatedAsyncioTestCase):
     async def test_deliver_live_vc_announcement_speaks_only_when_target_in_same_vc(self) -> None:
         from unittest.mock import AsyncMock, patch
-        from app.adapters.base import StreamEvent
+        from app.adapters.chat.base import StreamEvent
         from app.config_store import ConfigStore
         from app.gratifications import GratificationManager, GratificationStore
         from app.reminders import NtpClock
@@ -765,9 +784,10 @@ class TestUrgentVcAnnouncement(unittest.IsolatedAsyncioTestCase):
 
     async def test_urgent_slash_command_and_text_chat_send_vc_announcement_without_transcript_mirror(self) -> None:
         from unittest.mock import AsyncMock, patch
-        from app.adapters.base import StreamEvent
+        from app.adapters.chat.base import StreamEvent
         from app.config_store import ConfigStore
-        from app.reminders import ReminderScheduler, ReminderStore
+        from app.memory import UserMemoryStore
+        from app.reminders import NtpClock, ReminderScheduler, ReminderStore
         from app.schemas import ConfigUpdate
         from app.turn_engine import handle_bot_control_message
 
@@ -787,12 +807,15 @@ class TestUrgentVcAnnouncement(unittest.IsolatedAsyncioTestCase):
                     yield StreamEvent(type="text", text=self.next_reply)
                 yield StreamEvent(type="done")
 
+        async def _noop_tts(_bytes, _ext, _vol):
+            return True, "ok"
+
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "agent_memory.db"
             store = ConfigStore(Path(tmp) / "agent_config.json")
             store.update(ConfigUpdate(tts_provider="openai"))
             rem_store = ReminderStore(db_path=db_path)
-            rem_sched = ReminderScheduler(rem_store)
+            rem_sched = ReminderScheduler(rem_store, NtpClock(), _noop_tts)
             fake_adapter = _FakeUrgentAdapter()
 
             deliver_mock = AsyncMock(
@@ -826,13 +849,16 @@ class TestUrgentVcAnnouncement(unittest.IsolatedAsyncioTestCase):
                 },
             )()
 
+            mem_store = UserMemoryStore(db_path)
+
             with (
                 patch("app.turn_engine.config_store", store),
+                patch("app.turn_engine.memory_store", mem_store),
                 patch("app.turn_engine.runtime_state", fake_runtime),
                 patch("app.turn_engine.reminder_store", rem_store),
-                patch("app.turn_engine.registry.get_chat", return_value=fake_adapter),
+                patch("app.turn_engine.get_chat_adapter", return_value=fake_adapter),
                 patch("app.turn_engine.event_notifier.emit_transcript") as mock_emit_transcript,
-                patch("app.turn_engine.registry.get_tts", side_effect=AssertionError("Confirmation reply must not invoke TTS")),
+                patch("app.turn_engine.get_tts_adapter", side_effect=AssertionError("Confirmation reply must not invoke TTS")),
             ):
                 # 1. /urgent delivered cleanly -> returns delivered=True, persona reply, no transcript webhook
                 resp_ok = await handle_bot_control_message(
