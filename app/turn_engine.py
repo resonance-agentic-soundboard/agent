@@ -1253,7 +1253,7 @@ async def run_discord_text_turn(data: Dict[str, Any]) -> Dict[str, Any]:
                 elif ev.tool_name == "get_bot_status":
                     live_cfg = config_store.get()
                     ear_muted = bool(getattr(runtime_state.voice_ear, "_transcription_muted", False)) if runtime_state.voice_ear else False
-                    pending_rems = len(reminder_store.list_for_user(user_id, include_done=False))
+                    pending_rems = len(reminder_store.list_active(user_id=user_id))
                     pending_tool_notes.append(
                         f"Active character: {active_char.name}. "
                         f"Voice channel: {'Connected (' + (vc_channel_name or 'VC') + ')' if vc_connected else 'Not connected'}. "

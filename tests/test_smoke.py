@@ -669,7 +669,7 @@ class TestDiscordTextTurn(unittest.IsolatedAsyncioTestCase):
             mock_emit_transcript.assert_not_called()
             self.assertIsNone(fake_runtime.active_interrupt_event)
             self.assertEqual(interrupt_calls, [])
-            saved_rems = rem_store.list_for_user("102")
+            saved_rems = rem_store.list_active(user_id="102")
             self.assertEqual(len(saved_rems), 1)
             self.assertEqual(saved_rems[0]["delivery_mode"], "channel_reply")
             self.assertEqual(saved_rems[0]["source_message_id"], "7002")
