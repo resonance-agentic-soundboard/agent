@@ -636,7 +636,7 @@ class TestDiscordTextTurn(unittest.IsolatedAsyncioTestCase):
                 patch("app.turn_engine.runtime_state", fake_runtime),
                 patch("app.turn_engine.reminder_store", rem_store),
                 patch("app.turn_engine.get_chat_adapter", return_value=fake_adapter),
-                patch("app.turn_engine.fetch_bot_manifest", new=AsyncMock(return_value=[{"id": "snd_horn", "title": "Airhorn"}])),
+                patch("app.turn_engine.fetch_bot_manifest", new=AsyncMock(return_value=[{"soundId": "snd_horn", "title": "Airhorn"}])),
                 patch("app.turn_engine.trigger_bot_sound", new=AsyncMock(return_value={"status_code": 200})) as mock_sfx,
                 patch("app.turn_engine.run_web_search", new=AsyncMock(return_value="1. GGG Forum: League launches Friday.")),
                 patch("app.turn_engine.event_notifier.emit_transcript") as mock_emit_transcript,
@@ -857,6 +857,7 @@ class TestUrgentVcAnnouncement(unittest.IsolatedAsyncioTestCase):
                 patch("app.turn_engine.runtime_state", fake_runtime),
                 patch("app.turn_engine.reminder_store", rem_store),
                 patch("app.turn_engine.get_chat_adapter", return_value=fake_adapter),
+                patch("app.turn_engine.fetch_bot_manifest", new=AsyncMock(return_value=[])),
                 patch("app.turn_engine.event_notifier.emit_transcript") as mock_emit_transcript,
                 patch("app.turn_engine.get_tts_adapter", side_effect=AssertionError("Confirmation reply must not invoke TTS")),
             ):
