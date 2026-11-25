@@ -1,0 +1,16 @@
+# Standalone compose file for developing the Agent module in isolation.
+# For the full Resonance stack, use the root docker-compose.yml instead.
+services:
+  resonance-agent:
+    build: .
+    container_name: resonance_agent
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${AGENT_PORT:-8444}:8444"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/app/data
+      - ./web:/app/web

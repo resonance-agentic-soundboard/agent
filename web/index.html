@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Resonance // LLM &amp; Voice Agent Console</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+<header>
+  <div class="header-inner">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <h1>AGENT</h1>
+
+      <span id="pillAgent" class="badge">AGENT: CHECKING...</span>
+      <span id="pillEar" class="badge warn">EAR: CHECKING...</span>
+      <span id="pillLlm" class="badge">LLM: --</span>
+      <span id="pillBot" class="badge">BOT BRIDGE: --</span>
+    </div>
+
+    <div class="header-right">
+      <input id="agentUrlInput" type="url" value="http://127.0.0.1:8444" style="width: 195px; font-family: var(--font-mono); font-size: 12px;" title="Resonance Agent Base URL">
+      <button id="refreshBtn" type="button" class="btn">Refresh</button>
+      <button id="wakeSleepToggleBtn" type="button" class="btn btn-sky" title="Toggle Res awake or sleeping">Wake</button>
+      <button id="interruptBtn" type="button" class="btn btn-danger" style="display: none;" title="Immediately stop active TTS playback">Stop TTS</button>
+    </div>
+  </div>
+
+  <nav class="tab-bar" aria-label="Console Sections">
+    <div class="tab-group">
+      <button type="button" class="nav-tab active" data-tab="characters" title="Characters" aria-label="Characters">
+        <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+          <circle cx="12" cy="7" r="4"></circle>
+        </svg>
+        <span class="tab-label">Characters</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="models" title="Model Profiles" aria-label="Model Profiles">
+        <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+          <rect x="9" y="9" width="6" height="6"></rect>
+          <line x1="9" y1="1" x2="9" y2="4"></line>
+          <line x1="15" y1="1" x2="15" y2="4"></line>
+          <line x1="9" y1="20" x2="9" y2="23"></line>
+          <line x1="15" y1="20" x2="15" y2="23"></line>
+          <line x1="20" y1="9" x2="23" y2="9"></line>
+          <line x1="20" y1="14" x2="23" y2="14"></line>
+          <line x1="1" y1="9" x2="4" y2="9"></line>
+          <line x1="1" y1="14" x2="4" y2="14"></line>
+        </svg>
+        <span class="tab-label">Model Profiles</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="keys" title="API Keys" aria-label="API Keys">
+        <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="7.5" cy="15.5" r="4.5"></circle>
+          <path d="m21 2-9.6 9.6"></path>
+          <path d="m15.5 7.5 3 3L22 7l-3-3"></path>
+        </svg>
+        <span class="tab-label">API Keys</span>
+        <span id="keysCountBadge" class="tab-pill">0</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="reminders" title="Reminders" aria-label="Reminders">
+        <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+          <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+        </svg>
+        <span class="tab-label">Reminders</span>
+        <span id="remindersCountBadge" class="tab-pill">0</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="memory" title="Memory &amp; History" aria-label="Memory &amp; History">
+        <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+          <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+          <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+        </svg>
+        <span class="tab-label">Memory &amp; History</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="sandbox" title="Prompt Sandbox" aria-label="Prompt Sandbox">
+        <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="4 17 10 11 4 5"></polyline>
+          <line x1="12" y1="19" x2="20" y2="19"></line>
+        </svg>
+        <span class="tab-label">Prompt Sandbox</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="logs" title="Backend Logs" aria-label="Backend Logs">
+        <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+        </svg>
+        <span class="tab-label">Backend Logs</span>
+        <span id="errCountBadge" class="err-pill">0</span>
+      </button>
+    </div>
+    <div class="tab-actions">
+      <button id="exportConfigBtn" type="button" class="btn" title="Export shared Agent runtime config (keys redacted by default)">Export Config</button>
+      <button id="importConfigBtn" type="button" class="btn" title="Import shared Agent runtime config JSON">Import Config</button>
+      <input id="importConfigFileInput" type="file" accept=".json,application/json" style="display: none;">
+      <button id="saveAllBtn" type="button" class="btn btn-primary">Save All Settings</button>
+    </div>
+  </nav>
+</header>
+
+<main class="page-outlet">
+  <section id="page-characters" class="tab-panel active"></section>
+  <section id="page-models" class="tab-panel"></section>
+  <section id="page-keys" class="tab-panel"></section>
+  <section id="page-memory" class="tab-panel"></section>
+  <section id="page-reminders" class="tab-panel"></section>
+  <section id="page-sandbox" class="tab-panel"></section>
+  <section id="page-logs" class="tab-panel"></section>
+</main>
+
+<div id="agentTransferModal" class="modal-container" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="agentTransferTitle">
+  <div id="agentTransferBackdrop" class="modal-backdrop"></div>
+  <div class="modal-card">
+    <div class="modal-header">
+      <h2 id="agentTransferTitle">Export / Import</h2>
+      <button id="agentTransferClose" type="button" class="btn-icon-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p id="agentTransferDesc" class="transfer-desc"></p>
+      <div id="agentTransferOptions" class="transfer-choices" style="display: none;"></div>
+      <label id="agentTransferCheckRow" class="transfer-check-row" style="display: none;">
+        <input id="agentTransferCheckInput" type="checkbox">
+        <div class="transfer-check-text">
+          <strong id="agentTransferCheckTitle"></strong>
+          <small id="agentTransferCheckSub"></small>
+        </div>
+      </label>
+      <div id="agentTransferSummary" class="transfer-summary-box"></div>
+      <div id="agentTransferWarnings" class="transfer-warnings-box" style="display: none;"></div>
+    </div>
+    <div class="modal-footer">
+      <button id="agentTransferCancel" type="button" class="btn">Cancel</button>
+      <button id="agentTransferConfirm" type="button" class="btn btn-primary">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="js/resonance-bridge.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
