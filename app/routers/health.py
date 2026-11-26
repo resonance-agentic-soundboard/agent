@@ -13,6 +13,7 @@ from app.config import (
     normalize_tts_model_for_provider,
     normalize_tts_voice_for_provider,
 )
+from app.extensions import agent_extensions, is_hosted_mode
 from app.memory import memory_store
 from app.schemas import LlmTestRequest, TtsTestRequest
 from app.telemetry import ear_state, telemetry
@@ -41,6 +42,8 @@ async def health(probe_llm: bool = False):
 
     return {
         "status": "ok",
+        "hostedMode": is_hosted_mode(),
+        "extensionLoaded": agent_extensions.is_loaded(),
         "provider": cfg.llm_provider,
         "model": cfg.llm_model,
         "activeCharacterId": cfg.active_profile_id,

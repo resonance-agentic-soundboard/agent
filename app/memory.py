@@ -26,7 +26,16 @@ class UserMemoryStore:
         self._db_path = db_path
         self._lock = threading.Lock()
         self._last_handoff: Optional[Tuple[float, str, str]] = None
+        self._delegate: Any = None
         self._init_db()
+
+    def set_delegate(self, backend: Any) -> None:
+        with self._lock:
+            self._delegate = backend
+
+    def get_delegate(self) -> Any:
+        with self._lock:
+            return self._delegate
 
     def _connect(self) -> sqlite3.Connection:
         return connect_db(self._db_path)
@@ -63,6 +72,16 @@ class UserMemoryStore:
         channel_id: str = "default",
         is_ambient: bool = False,
     ) -> None:
+        if self._delegate is not None:
+            self._delegate.add_turn(
+                user_id,
+                user_name,
+                role,
+                content,
+                channel_id=channel_id,
+                is_ambient=is_ambient,
+            )
+            return
         if not content.strip():
             return
         with self._lock, self._connect() as conn:
@@ -77,6 +96,8 @@ class UserMemoryStore:
     def extract_user_history(
         self, user_id: str, limit_n: int, ttl_minutes: int
     ) -> List[Dict[str, Any]]:
+        if self._delegate is not None:
+            return self._delegate.extract_user_history(user_id, limit_n, ttl_minutes)
         if limit_n <= 0:
             return []
         cutoff = time.time() - (ttl_minutes * 60)
@@ -96,6 +117,8 @@ class UserMemoryStore:
     def extract_ambient_context(
         self, exclude_user_id: str, limit_m: int, ttl_minutes: int = 10
     ) -> List[Dict[str, Any]]:
+        if self._delegate is not None:
+            return self._delegate.extract_ambient_context(exclude_user_id, limit_m, ttl_minutes)
         if limit_m <= 0:
             return []
         cutoff = time.time() - (ttl_minutes * 60)
@@ -119,6 +142,8 @@ class UserMemoryStore:
         window_sec: float = 90.0,
     ) -> List[Dict[str, Any]]:
         """Returns chronological recent utterances across all speakers in a channel."""
+        if self._delegate is not None:
+            return self._delegate.extract_room_transcript(channel_id, limit_n, window_sec)
         if limit_n <= 0:
             return []
         cutoff = time.time() - max(1.0, float(window_sec))
@@ -136,6 +161,8 @@ class UserMemoryStore:
         return [dict(r) for r in reversed(rows)]
 
     def list_users(self) -> List[Dict[str, Any]]:
+        if self._delegate is not None:
+            return self._delegate.list_users()
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
@@ -152,6 +179,8 @@ class UserMemoryStore:
         return [dict(r) for r in rows]
 
     def get_all_for_user(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        if self._delegate is not None:
+            return self._delegate.get_all_for_user(user_id, limit)
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
@@ -173,6 +202,10 @@ class UserMemoryStore:
         lookback_hours: int = 24,
     ) -> int:
         """Removes recent assistant turns claiming character switching isn't possible."""
+        if self._delegate is not None:
+            return self._delegate.clear_stale_switch_refusals(
+                user_id=user_id, channel_id=channel_id, lookback_hours=lookback_hours
+            )
         cutoff = time.time() - max(1, lookback_hours) * 3600
         deleted = 0
         with self._lock, self._connect() as conn:
@@ -227,6 +260,14 @@ class UserMemoryStore:
         channel_id: str = "default",
     ) -> Tuple[str, int]:
         """Purges stale switch-refusal turns and tags the character transition cleanly in short-term memory."""
+        if self._delegate is not None:
+            return self._delegate.record_character_handoff(
+                from_name=from_name,
+                to_name=to_name,
+                actor=actor,
+                user_id=user_id,
+                channel_id=channel_id,
+            )
         purged = self.clear_stale_switch_refusals(user_id=user_id, channel_id=channel_id)
         by_clause = f" (requested by {actor})" if actor else ""
         marker = (
@@ -247,6 +288,8 @@ class UserMemoryStore:
         return marker, purged
 
     def get_recent_handoff_note(self, channel_id: str = "default", max_age_sec: float = 180.0) -> str:
+        if self._delegate is not None:
+            return self._delegate.get_recent_handoff_note(channel_id, max_age_sec)
         with self._lock:
             entry = self._last_handoff
         if not entry:
@@ -259,11 +302,15 @@ class UserMemoryStore:
         return marker
 
     def clear_user(self, user_id: str) -> int:
+        if self._delegate is not None:
+            return self._delegate.clear_user(user_id)
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM user_turns WHERE user_id = ?", (user_id,))
             return cur.rowcount
 
     def clear_all(self) -> int:
+        if self._delegate is not None:
+            return self._delegate.clear_all()
         with self._lock, self._connect() as conn:
             self._last_handoff = None
             cur = conn.execute("DELETE FROM user_turns")

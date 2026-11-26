@@ -10,10 +10,13 @@ from fastapi.staticfiles import StaticFiles
 from app import runtime_state
 from app.bot_bridge import sync_character_on_bot_reconnect
 from app.config import config_store
+from app.db import DATA_DIR
 from app.event_notifier import event_notifier
+from app.extensions import agent_extensions
 from app.gratifications import gratification_store
+from app.memory import memory_store
 from app.routers import ALL_ROUTERS
-from app.telemetry import telemetry
+from app.telemetry import ear_state, telemetry
 from app.turn_engine import (
     evaluate_ambient_sfx,
     handle_bot_control_message,
@@ -70,6 +73,20 @@ app.add_middleware(
 
 for router in ALL_ROUTERS:
     app.include_router(router)
+
+agent_extensions.bind_fastapi_app(
+    app,
+    {
+        "config_store": config_store,
+        "memory_store": memory_store,
+        "telemetry": telemetry,
+        "ear_state": ear_state,
+        "runtime_state": runtime_state,
+        "data_dir": DATA_DIR,
+    },
+)
+if agent_extensions.get_memory_backend() is not None:
+    memory_store.set_delegate(agent_extensions.get_memory_backend())
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 if WEB_DIR.exists():

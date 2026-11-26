@@ -6,6 +6,8 @@ from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Set
 from pydantic import BaseModel
 
+from app.extensions import agent_extensions
+
 _telemetry_logger = logging.getLogger("resonance-agent.telemetry")
 
 
@@ -106,25 +108,42 @@ class TelemetryStore:
     ) -> Dict[str, Any]:
         lvl = level.upper()
         cat = category.upper()
+        raw_ev = LogEvent(
+            id=0,
+            ts=time.time(),
+            level=lvl,
+            category=cat,
+            message=message,
+            meta=meta,
+        ).model_dump()
+        filtered = agent_extensions.filter_telemetry_event(raw_ev)
+        if filtered is None:
+            return raw_ev
+
+        final_lvl = str(filtered.get("level") or lvl).upper()
+        final_cat = str(filtered.get("category") or cat).upper()
+        final_msg = str(filtered.get("message") or message)
+        final_meta = filtered.get("meta")
+
         with self._lock:
             self._counter += 1
-            ev = LogEvent(
-                id=self._counter,
-                ts=time.time(),
-                level=lvl,
-                category=cat,
-                message=message,
-                meta=meta,
-            ).model_dump()
+            ev = {
+                "id": self._counter,
+                "ts": float(filtered.get("ts") or raw_ev["ts"]),
+                "level": final_lvl,
+                "category": final_cat,
+                "message": final_msg,
+                "meta": final_meta,
+            }
             self._events.append(ev)
             subs = list(self._subscribers)
 
-        if lvl == "ERROR":
-            _telemetry_logger.error("[%s] %s", cat, message)
-        elif lvl == "WARN":
-            _telemetry_logger.warning("[%s] %s", cat, message)
-        elif lvl == "INFO":
-            _telemetry_logger.info("[%s] %s", cat, message)
+        if final_lvl == "ERROR":
+            _telemetry_logger.error("[%s] %s", final_cat, final_msg)
+        elif final_lvl == "WARN":
+            _telemetry_logger.warning("[%s] %s", final_cat, final_msg)
+        elif final_lvl == "INFO":
+            _telemetry_logger.info("[%s] %s", final_cat, final_msg)
 
         if self._loop and subs:
             for q in subs:
